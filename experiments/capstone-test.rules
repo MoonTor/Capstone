@@ -1,0 +1,5 @@
+alert icmp any any -> any any (msg:"CAPSTONE TEST ICMP Echo Request"; itype:8; classtype:not-suspicious; sid:1000001; rev:1;)
+
+alert http any any -> any 18080 (msg:"CAPSTONE TEST HTTP Resource Request"; flow:established,to_server; http.method; content:"GET"; http.uri; content:"/test.txt"; classtype:misc-activity; sid:1000002; rev:1;)
+
+alert udp any any -> any 18081 (msg:"CAPSTONE TEST UDP Message"; content:"CAPSTONE BENIGN UDP TEST"; classtype:misc-activity; sid:1000003; rev:1;)
