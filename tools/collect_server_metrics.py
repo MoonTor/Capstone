@@ -1,145 +1,116 @@
-import psutil
-import sqlite3
-import csv
-import time
+"""Collect server metrics continuously across Uvicorn process restarts."""
 import argparse
-
+import csv
+import math
+import sqlite3
+import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from contextlib import closing
+
+import psutil
+from process_monitor import ProcessMonitor
 
 
-# Read the number of unique alerts stored in the server database
 def get_alert_count(db_path):
-
-	#open the database in read only mode
-	database_uri = db_path.resolve().as_uri() + "?mode=ro"
-
-	with closing(sqlite3.connect(database_uri, uri=True)) as conn:
-		row = conn.execute(
-			"SELECT COUNT(*) FROM alerts"
-		).fetchone()
-
-	return row[0]
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as conn:
+        return conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
 
 
-#Main metrics collection function
-def collect_metrics(pid, db_path, output_path, interval):
-	
-	#Identify the running server process
-	server_process = psutil.Process(pid)
+class AlertCounter:
+    """Use the interval between successful DB reads for throughput."""
+    def __init__(self, db_path):
+        self.db_path = db_path
+        self.previous_count = None
+        self.previous_time = None
+        self.gap = False
 
-	#Initialize the CPU measurements
-	psutil.cpu_percent()
-	server_process.cpu_percent()
-	
-	#Record initial alert count and time
-	previous_count = get_alert_count(db_path)
-	previous_time = time.monotonic()
+    def sample(self):
+        try:
+            count = get_alert_count(self.db_path)
+        except sqlite3.Error as error:
+            print(f"Database measurement failed: {error}", flush=True)
+            self.gap = True
+            return None, None, None, None, "unavailable"
+        now = time.monotonic()
+        delta = elapsed = rate = None
+        status = "baseline"
+        if self.previous_count is not None:
+            elapsed = now - self.previous_time
+            if count < self.previous_count:
+                status = "count_decreased"
+                print("Warning: database count decreased; resetting throughput baseline.", flush=True)
+            else:
+                delta = count - self.previous_count
+                rate = delta / elapsed if elapsed > 0 else None
+                status = "ok_after_gap" if self.gap else "ok"
+        self.previous_count = count
+        self.previous_time = now
+        self.gap = False
+        return count, delta, rate, elapsed, status
 
-	#Create output directory if needed
-	output_path.parent.mkdir(parents=True, exist_ok=True)
 
-	#Create a new CSV file without overwriting previous results
-	with open(output_path, "x", newline="") as file:
+def collect_metrics(pid, db_path, output_path, interval, server_dir):
+    monitor = ProcessMonitor("server", server_dir, pid)
+    counter = AlertCounter(db_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "x", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow([
+            "timestamp", "system_cpu_percent", "system_memory_percent",
+            "server_cpu_percent", "server_memory_mib", "total_alerts",
+            "new_alerts", "interval_seconds", "alerts_per_second",
+            "server_pid", "server_status", "server_process_start_time",
+            "database_status", "database_interval_seconds"
+        ])
+        file.flush()
+        psutil.cpu_percent()
+        monitor.sample()  # prime CPU measurement for an already-running process
+        counter.sample()  # establish database baseline (if available)
+        previous_time = time.monotonic()
+        print(f"Monitoring server in {server_dir}\nSaving to {output_path}\nPress Ctrl+C to stop.", flush=True)
+        previous_identity = None
+        try:
+            while True:
+                time.sleep(interval)
+                system_cpu = psutil.cpu_percent()
+                system_memory = psutil.virtual_memory().percent
+                process = monitor.sample()
+                count, delta, rate, db_elapsed, db_status = counter.sample()
+                now = time.monotonic()
+                timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+                writer.writerow([
+                    timestamp, system_cpu, system_memory, process.cpu,
+                    process.memory_mib, count, delta, round(now - previous_time, 3),
+                    None if rate is None else round(rate, 3), process.pid,
+                    process.status, process.start_time, db_status,
+                    None if db_elapsed is None else round(db_elapsed, 3)
+                ])
+                file.flush()
+                previous_time = now
+                identity = (process.status, process.pid, process.start_time)
+                if identity != previous_identity:
+                    print(f"Server: {process.status}; PID: {process.pid}", flush=True)
+                    previous_identity = identity
+        except KeyboardInterrupt:
+            print("\nMetrics collection stopped.")
 
-		writer = csv.writer(file)
 
-		#CSV column headers
-		writer.writerow([
-			"timestamp",
-			"system_cpu_percent",
-			"system_memory_percent",
-			"server_cpu_percent",
-			"server_memory_mib",
-			"total_alerts",
-			"new_alerts",
-			"interval_seconds",
-			"alerts_per_second"
-		])
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pid", type=int, help="Optional initial PID check; replacements are discovered automatically")
+    parser.add_argument("--server-dir", type=Path, default=Path.cwd(), help="Uvicorn working directory (default: current directory)")
+    parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--interval", type=float, default=1)
+    args = parser.parse_args()
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("Interval must be finite and greater than zero")
+    if not args.server_dir.is_dir():
+        parser.error("Server directory does not exist")
+    collect_metrics(args.pid, args.db, args.output, args.interval, args.server_dir)
 
-		print(f"Monitoring server process: {pid}")
-		print(f"Saving measurements to: {output_path}")
-		print("Press Ctrl+C to stop collection")
 
-		try:
-
-			while True:
-				time.sleep(interval)
-
-				#Collect system resource measurements
-				system_cpu = psutil.cpu_percent()
-				system_memory = psutil.virtual_memory().percent
-
-				#Collect server resource measurements
-				server_cpu = server_process.cpu_percent()
-				
-				server_memory = (
-					server_process.memory_info().rss
-					/ (1024 ** 2)
-				)
-
-				#Calculate alert throughput
-				total_alerts = get_alert_count(db_path)
-				current_time = time.monotonic()
-
-				elapsed = current_time - previous_time
-				new_alerts = total_alerts - previous_count
-
-				if new_alerts < 0:
-					raise RuntimeError("Alert count decreased during collection")
-
-				throughput = new_alerts / elapsed
-
-				#Record current UTC timestamp
-				timestamp = datetime.now(timezone.utc).isoformat(
-					timespec="milliseconds"
-				)
-
-				#Write measurements to CSV
-				writer.writerow([
-					timestamp,
-					system_cpu,
-					system_memory,
-					server_cpu,
-					round(server_memory, 2),
-					total_alerts,
-					new_alerts,
-					round(elapsed, 3),
-					round(throughput, 3)
-				])
-
-				#Immediately save measurements to disk
-				file.flush()
-
-				#Update values for the next measurement
-				previous_count = total_alerts
-				previous_time = current_time
-
-		except KeyboardInterrupt:
-
-			print("\nMetrics collection stopped.")
-
-#Command-line configuration
 if __name__ == "__main__":
-
-	parser = argparse.ArgumentParser(
-		description="Collect NIDS server performance metrics"
-	)
-
-	parser.add_argument("--pid", type=int, required=True)
-	parser.add_argument("--db", type=Path, required=True)
-	parser.add_argument("--output", type=Path, required=True)
-	parser.add_argument("--interval", type=float, default=1)
-
-	args = parser.parse_args()
-
-	if args.interval <= 0:
-		parser.error("Interval must be greater than zero")
-
-	collect_metrics(
-		args.pid,
-		args.db,
-		args.output,
-		args.interval
-	)
+    main()
