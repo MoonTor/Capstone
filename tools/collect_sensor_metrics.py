@@ -1,201 +1,94 @@
-import psutil
-import sqlite3
-import csv
-import time
+"""Collect sensor metrics continuously across Python agent restarts."""
 import argparse
-
+import csv
+import math
+import sqlite3
+import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from contextlib import closing
+
+import psutil
+from process_monitor import ProcessMonitor, FixedProcessMonitor
 
 
-#Retrieve the number of alerts waiting for delivery
 def get_queue_depth(db_path):
-
-	database_uri = db_path.resolve().as_uri() + "?mode=ro"
-
-	with closing(sqlite3.connect(
-	        database_uri, uri=True, timeout=0.2
-	)) as conn:
-
-		row = conn.execute(
-			"SELECT COUNT(*) FROM pending_alerts"
-		).fetchone()
-
-	return row[0]
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as conn:
+        return conn.execute("SELECT COUNT(*) FROM pending_alerts").fetchone()[0]
 
 
-#Initialize monitoring for a specific process
-def initialize_process(pid):
-
-	if pid is None:
-		return None
-
-	process = psutil.Process(pid)
-	process.cpu_percent()
-
-	return process
-
-
-#Retrieve resource utilization for a process
-def get_process_metrics(process):
-
-	if process is None:
-		return None, None, "not_monitored"
-
-	try:
-
-		if not process.is_running():
-			return None, None, "stopped"
-
-		cpu = process.cpu_percent()
-
-		memory = (
-			process.memory_info().rss
-			/ (1024 ** 2)
-		)
-
-		return cpu, round(memory, 2), "running"
-
-	except psutil.NoSuchProcess:
-		return None, None, "stopped"
-
-	except psutil.AccessDenied:
-		return None, None, "access_denied"
-
-
-#Main metrics collection function
-def collect_metrics(sensor_id, agent_pid, suricata_pid,
-	db_path, output_path, interval):
-
-	#Verify the queue database exists
-	if not db_path.is_file():
-		raise FileNotFoundError(db_path)
-
-	# Initialize process monitoring
-	agent_process = initialize_process(agent_pid)
-	suricata_process = initialize_process(suricata_pid)
-
-	#Initialize system CPU measurement
-	psutil.cpu_percent()
-
-	output_path.parent.mkdir(parents=True, exist_ok=True)
-
-	#Create CSV without overwriting previous results
-	with open(output_path, "x", newline="") as file:
-
-		writer = csv.writer(file)
-
-		writer.writerow([
-			"timestamp",
-			"sensor_id",
-			"system_cpu_percent",
-			"system_memory_percent",
-			"agent_cpu_percent",
-			"agent_memory_mib",
-			"agent_status",
-			"suricata_cpu_percent",
-			"suricata_memory_mib",
-			"suricata_status",
-			"queue_depth",
-			"interval_seconds"
-		])
-
-		file.flush()
-
-		print(f"Monitoring sensor: {sensor_id}")
-		print(f"Agent PID: {agent_pid}")
-		print(f"Suricata PID: {suricata_pid}")
-		print(f"Saving measurements to: {output_path}")
-		print("Press Ctrl+C to stop collection.")
-
-		previous_time = time.monotonic()
-
-		try:
-
-			while True:
-
-				time.sleep(interval)
-
-				#System-wide resource measurements
-				system_cpu = psutil.cpu_percent()
-				system_memory = psutil.virtual_memory().percent
-
-				#Agent resource measurements
-				agent_cpu, agent_memory, agent_status = (
-					get_process_metrics(agent_process)
-				)
-
-				#Suricata resource measurements
-				suricata_cpu, suricata_memory, suricata_status = (
-					get_process_metrics(suricata_process)
-				)
-
-				#Retrieve the current queue depth
-				try:
-					queue_depth = get_queue_depth(db_path)
-
-				except sqlite3.Error as error:
-					print(f"Queue measurement failed: {error}")
-					queue_depth = None
-
-				#Calculate actual elapsed time
-				current_time = time.monotonic()
-				elapsed = current_time - previous_time
-
-				timestamp = datetime.now(timezone.utc).isoformat(
-					timespec="milliseconds"
-				)
-
-				#Save measurements
-				writer.writerow([
-					timestamp,
-					sensor_id,
-					system_cpu,
-					system_memory,
-					agent_cpu,
-					agent_memory,
-					agent_status,
-					suricata_cpu,
-					suricata_memory,
-					suricata_status,
-					queue_depth,
-					round(elapsed, 3)
-				])
-
-				file.flush()
-
-				previous_time = current_time
-
-		except KeyboardInterrupt:
-
-			print("\nMetrics collection stopped.")
+def collect_metrics(sensor_id, agent_pid, suricata_pid, db_path,
+                    output_path, interval, agent_dir):
+    agent = ProcessMonitor("agent", agent_dir, agent_pid)
+    suricata = FixedProcessMonitor(suricata_pid)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "x", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow([
+            "timestamp", "sensor_id", "system_cpu_percent",
+            "system_memory_percent", "agent_cpu_percent", "agent_memory_mib",
+            "agent_status", "suricata_cpu_percent", "suricata_memory_mib",
+            "suricata_status", "queue_depth", "interval_seconds",
+            "agent_pid", "agent_process_start_time", "suricata_pid",
+            "suricata_process_start_time", "queue_status"
+        ])
+        file.flush()
+        psutil.cpu_percent()
+        agent.sample()  # prime CPU measurement if already running
+        suricata.sample()
+        previous_time = time.monotonic()
+        print(f"Monitoring {sensor_id} in {agent_dir}\nSaving to {output_path}\nPress Ctrl+C to stop.", flush=True)
+        previous_identity = None
+        try:
+            while True:
+                time.sleep(interval)
+                system_cpu = psutil.cpu_percent()
+                system_memory = psutil.virtual_memory().percent
+                a = agent.sample()
+                s = suricata.sample()
+                try:
+                    queue_depth = get_queue_depth(db_path)
+                    queue_status = "ok"
+                except sqlite3.Error as error:
+                    print(f"Queue measurement failed: {error}", flush=True)
+                    queue_depth = None
+                    queue_status = "unavailable"
+                now = time.monotonic()
+                timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+                writer.writerow([
+                    timestamp, sensor_id, system_cpu, system_memory, a.cpu,
+                    a.memory_mib, a.status, s.cpu, s.memory_mib, s.status,
+                    queue_depth, round(now - previous_time, 3), a.pid,
+                    a.start_time, s.pid, s.start_time, queue_status
+                ])
+                file.flush()
+                previous_time = now
+                identity = (a.status, a.pid, a.start_time)
+                if identity != previous_identity:
+                    print(f"Agent: {a.status}; PID: {a.pid}", flush=True)
+                    previous_identity = identity
+        except KeyboardInterrupt:
+            print("\nMetrics collection stopped.")
 
 
-#Command-line configuration
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sensor-id", required=True)
+    parser.add_argument("--agent-pid", type=int, help="Optional initial PID check; replacements are discovered automatically")
+    parser.add_argument("--agent-dir", type=Path, default=Path.cwd(), help="Agent working directory (default: current directory)")
+    parser.add_argument("--suricata-pid", type=int, help="Optional fixed PID; Suricata is not rediscovered")
+    parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--interval", type=float, default=1)
+    args = parser.parse_args()
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("Interval must be finite and greater than zero")
+    if not args.agent_dir.is_dir():
+        parser.error("Agent directory does not exist")
+    collect_metrics(args.sensor_id, args.agent_pid, args.suricata_pid,
+                    args.db, args.output, args.interval, args.agent_dir)
+
+
 if __name__ == "__main__":
-
-	parser = argparse.ArgumentParser(
-		description="Collect NIDS sensor performance metrics"
-	)
-
-	parser.add_argument("--sensor-id", required=True)
-	parser.add_argument("--agent-pid", type=int, required=True)
-	parser.add_argument("--suricata-pid", type=int, default=None)
-	parser.add_argument("--db", type=Path, required=True)
-	parser.add_argument("--output", type=Path, required=True)
-	parser.add_argument("--interval", type=float, default=1)
-
-	args = parser.parse_args()
-
-	if args.interval <= 0:
-		parser.error("Interval must be greater than zero")
-
-	collect_metrics(
-		args.sensor_id,
-		args.agent_pid,
-		args.suricata_pid,
-		args.db,
-		args.output,
-		args.interval
-	)
+    main()
