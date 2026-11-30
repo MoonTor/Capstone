@@ -52,7 +52,7 @@ class Controller:
         self.monitor = ProcessMonitor('server', self.root)
         self.command = [sys.executable, '-m', 'uvicorn', 'server:app', '--host', '0.0.0.0',
                         '--port', str(args.port), '--ssl-keyfile', 'tls/server.key',
-                        '--ssl-certfile', 'tls/server.crt', '--workers', '1']
+                        '--ssl-certfile', 'tls/server.crt', '--workers', '1', '--timeout-graceful-shutdown', '5']
 
     def event(self, event, note, probe=None, when=None, **extra):
         row = dict(**self.identity, event=event, **(when or stamp()), note=note, probe=probe, **extra)
@@ -152,7 +152,27 @@ class Controller:
             self.hold(workload_start+self.a.before, check_alive=True)
             self.event('note', 'SIGTERM requested for owned Uvicorn', action='stop_requested', pid=first_pid)
             self.child.terminate()
-            self.child.wait(timeout=self.a.stop_timeout)
+
+            try:
+                self.child.wait(timeout=self.a.stop_timeout)
+
+            except subprocess.TimeoutExpired:
+                self.event(
+                    'note',
+                    'Graceful shutdown exceeded controller timeout; '
+                    'forcing cleanup of owned process',
+                    action='forced_shutdown',
+                    pid=self.child.pid
+    	        )
+
+                self.child.kill()
+                self.child.wait(timeout=5)
+
+                raise RuntimeError(
+                    'Graceful shutdown failed; run invalidated'
+                )
+
+
             down = self.confirm_down()
             self.event('disruption_started', 'Owned process exited; TCP port confirmed closed', when=down, old_pid=first_pid)
             self.hold(down['monotonic_ns']/1e9+self.a.outage)
@@ -202,7 +222,7 @@ def main():
     p.add_argument('--poll-interval', type=float, default=.1)
     p.add_argument('--probe-timeout', type=float, default=.5)
     p.add_argument('--ready-timeout', type=float, default=15)
-    p.add_argument('--stop-timeout', type=float, default=10)
+    p.add_argument('--stop-timeout', type=float, default=15)
     a = p.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_-]+', a.run_id): p.error('Invalid run ID')
     if not 1 <= a.port <= 65535: p.error('Invalid port')
