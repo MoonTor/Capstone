@@ -1,4 +1,8 @@
-"""Automate a single central-server process outage in the Capstone lab.
+#This is the server controller tool that is used to control a simulated server
+    #outage with multiple arguments for configuration. 
+
+
+"""Automate a single central-server process outage in the experiments.
 Run as the normal server user, with the existing manually started server stopped.
 The controller owns its Uvicorn children; it never signals an external PID.
 """
@@ -146,35 +150,66 @@ class Controller:
             self.event('experiment_started', 'Initial verified HTTPS readiness; controller observation begins',
                        initial_pid=first_pid, scheduled_workload_epoch=self.a.start_epoch,
                        planned_before_seconds=self.a.before, planned_outage_seconds=self.a.outage,
-                       planned_observation_seconds=self.a.observe)
+                       planned_observation_seconds=self.a.observe, shutdown_mode=self.a.shutdown_mode)
             self.started = True
             workload_start = time.monotonic() + (self.a.start_epoch-time.time() if self.a.start_epoch is not None else 0)
             self.hold(workload_start+self.a.before, check_alive=True)
-            self.event('note', 'SIGTERM requested for owned Uvicorn', action='stop_requested', pid=first_pid)
-            self.child.terminate()
+
+            requested_signal = (
+                signal.SIGTERM
+                if self.a.shutdown_mode == 'sigterm'
+                else signal.SIGKILL
+            )
+
+            self.event(
+                'note',
+                f'{requested_signal.name} requested for owned Uvicorn',
+                action='stop_requested',
+                pid=first_pid,
+                shutdown_mode=self.a.shutdown_mode,
+                signal_number=int(requested_signal)
+            )
+
+            self.child.send_signal(requested_signal)
 
             try:
-                self.child.wait(timeout=self.a.stop_timeout)
+                exit_code = self.child.wait(
+                    timeout=self.a.stop_timeout
+                )
 
             except subprocess.TimeoutExpired:
-                self.event(
-                    'note',
-                    'Graceful shutdown exceeded controller timeout; '
-                    'forcing cleanup of owned process',
-                    action='forced_shutdown',
-                    pid=self.child.pid
-    	        )
+                if requested_signal == signal.SIGTERM:
+                    self.event(
+                        'note',
+                        'Graceful shutdown exceeded controller timeout; '
+                        'forcing cleanup of owned process',
+                        action='forced_shutdown',
+                        pid=self.child.pid,
+                        shutdown_mode=self.a.shutdown_mode
+                    )
 
-                self.child.kill()
-                self.child.wait(timeout=5)
+                    self.child.kill()
+                    self.child.wait(timeout=5)
+
+                    raise RuntimeError(
+                        'Graceful shutdown failed; run invalidated'
+                    )
 
                 raise RuntimeError(
-                    'Graceful shutdown failed; run invalidated'
+                    'SIGKILL termination not confirmed; run invalidated'
                 )
+
+            if requested_signal == signal.SIGKILL:
+                if exit_code != -int(signal.SIGKILL):
+                    raise RuntimeError(
+                        f'Unexpected SIGKILL exit code: {exit_code}; '
+                        'run invalidated'
+                    )
 
 
             down = self.confirm_down()
-            self.event('disruption_started', 'Owned process exited; TCP port confirmed closed', when=down, old_pid=first_pid)
+            self.event('disruption_started', 'Owned process exited; TCP port confirmed closed', when=down, old_pid=first_pid,
+                shutdown_mode=self.a.shutdown_mode, signal_number=int(requested_signal), process_exit_code=exit_code)
             self.hold(down['monotonic_ns']/1e9+self.a.outage)
             self.confirm_down()
             restart = self.event('restart_initiated', 'Starting replacement Uvicorn process')
@@ -223,6 +258,7 @@ def main():
     p.add_argument('--probe-timeout', type=float, default=.5)
     p.add_argument('--ready-timeout', type=float, default=15)
     p.add_argument('--stop-timeout', type=float, default=15)
+    p.add_argument('--shutdown-mode', choices=('sigterm', 'sigkill'), default='sigterm', help='Planned server interruption signal')
     a = p.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_-]+', a.run_id): p.error('Invalid run ID')
     if not 1 <= a.port <= 65535: p.error('Invalid port')

@@ -57,10 +57,65 @@ class TestController(unittest.TestCase):
             self.assertEqual(json.load(r),{'status':'NIDS server running'})
 
     def test_complete(self):
+        self.check_complete('sigterm')
+
+    def test_sigkill_complete(self):
+        self.cmd.extend(['--shutdown-mode', 'sigkill'])
+        self.check_complete('sigkill')
+
+    def check_complete(self, shutdown_mode):
         r=subprocess.run(self.cmd,capture_output=True,text=True,timeout=20)
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
         rows=read_rows(self.out/'events.jsonl')
         by={x['event']:x for x in rows if x['event']!='note'}
+        expected_signal = (
+            signal.SIGKILL
+            if shutdown_mode == 'sigkill'
+            else signal.SIGTERM
+        )
+
+        stop_requests = [
+            row for row in rows
+            if row.get('action') == 'stop_requested'
+        ]
+
+        self.assertEqual(len(stop_requests), 1)
+
+        self.assertEqual(
+            by['experiment_started']['shutdown_mode'],
+            shutdown_mode
+        )
+
+        self.assertEqual(
+            stop_requests[0]['signal_number'],
+            int(expected_signal)
+        )
+
+        self.assertEqual(
+            by['disruption_started']['shutdown_mode'],
+            shutdown_mode
+        )
+
+        self.assertEqual(
+            by['disruption_started']['signal_number'],
+            int(expected_signal)
+        )
+
+        self.assertIn(
+            'process_exit_code',
+            by['disruption_started']
+        )
+
+        if shutdown_mode == 'sigkill':
+            self.assertEqual(
+                by['disruption_started']['process_exit_code'],
+                -int(signal.SIGKILL)
+            )
+
+        self.assertFalse(
+            any(row.get('action') == 'forced_shutdown'
+                for row in rows)
+        )
         self.assertEqual(list(by),['experiment_started','disruption_started','restart_initiated','service_ready','experiment_finished'])
         self.assertTrue(all(a['monotonic_ns']<b['monotonic_ns'] for a,b in zip(rows,rows[1:])))
         outage=(by['restart_initiated']['monotonic_ns']-by['disruption_started']['monotonic_ns'])/1e9
