@@ -77,11 +77,13 @@ def analyze(a):
     affected = set(a.affected_sensor or sensor_set)
     if not affected <= sensor_set:
         raise ValueError('Affected sensor missing from manifests')
-    # Database timestamps and event UTC must be from the same central server clock.
+    # Cross-host receipt timing is explicitly identified when --receipt-host is supplied.
     received = defaultdict(list)
-    unexpected = late = 0
+    unexpected = late = cutoff_near = 0
     for row in load_received(a.db,a.run_id):
         receipt = dt(row['received_at'])
+        if a.clock_uncertainty_ms is not None and abs((receipt-finish).total_seconds())*1000 <= a.clock_uncertainty_ms:
+            cutoff_near += 1
         if receipt > finish:
             late += 1
             continue
@@ -105,6 +107,12 @@ def analyze(a):
                             before_restart=bool(first and first < cohort_end and phase=='confirmed_outage'),
                             exactly_once_correct=len(rows)==len(correct)==1))
     warnings=[]
+    reference_host=by['experiment_started']['host']
+    cross_host=bool(a.receipt_host and a.receipt_host!=reference_host)
+    if cross_host:
+        if a.clock_uncertainty_ms is None:
+            raise ValueError('Cross-host receipt analysis requires --clock-uncertainty-ms')
+        warnings.append('Event and receipt hosts differ: UTC receipt durations and cutoff classification are subject to cross-host clock uncertainty; monotonic event durations remain local')
     if a.clock_uncertainty_ms is None: warnings.append('Cross-host cohort boundary uncertainty not quantified')
     if any(r['emitted'] < start or r['emitted'] > finish for r in records):
         warnings.append('Some emission timestamps fall outside event-log window; check clock and procedure')
@@ -163,7 +171,7 @@ def analyze(a):
     if cleared and any(r['first_correct'] and r['first_correct']>cleared for r in records if r['affected']):
         clearance_conflict = True
         warnings.append('Some affected alerts were first correctly received after backlog clearance marker')
-    report=dict(run_id=a.run_id,reference_host=by['experiment_started']['host'], affected_sensors=sorted(affected),
+    report=dict(run_id=a.run_id,reference_host=reference_host, receipt_host=a.receipt_host or reference_host, cross_host_receipt_timing=cross_host, receipt_cutoff_boundary_uncertain_rows=cutoff_near if cross_host else None, affected_sensors=sorted(affected),
                 planned_total=a.expected_total,observation_end=finish.isoformat(),
                 cohort_definition='emitted >= disruption_started and < restart_initiated (or experiment_finished if no restart)',
                 clock_uncertainty_ms=a.clock_uncertainty_ms,
@@ -191,6 +199,7 @@ def main():
     p.add_argument('--eve',type=Path,nargs='+',required=True);p.add_argument('--expected-total',type=int,required=True)
     p.add_argument('--affected-sensor',nargs='+');p.add_argument('--sensor-metrics',type=Path,nargs='+')
     p.add_argument('--clock-uncertainty-ms',type=float,help='Conservative cross-host bound for cohort classification')
+    p.add_argument('--receipt-host', help='Host that recorded database receipt timestamps; required by procedure for sensor-host event logs')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_-]+',a.run_id) or a.expected_total<=0 or (a.clock_uncertainty_ms is not None and (not math.isfinite(a.clock_uncertainty_ms) or a.clock_uncertainty_ms<0)):
