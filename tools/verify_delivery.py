@@ -1,3 +1,4 @@
+#This tool is used to verify that the delivered alerts are correct and delivered
 """Verify controlled EVE replay delivery against a read-only SQLite database."""
 import argparse
 import csv
@@ -12,18 +13,33 @@ FIELDS = ('sensor_id', 'timestamp', 'src_ip', 'src_port', 'dest_ip',
           'dest_port', 'proto', 'signature', 'category', 'severity')
 ID_PATTERN = re.compile(r'\[(EXP:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[0-9]{6,})\]$')
 
-
+# Extracts the experimental identifier appended to
+# an alert's signature during controlled replay.
+# Inputs:
+#   signature - Alert signature string.
+# Outputs: Returns the experimental identifier or none
 def get_id(signature):
     match = ID_PATTERN.search(signature or '')
     return match.group(1) if match else None
 
-
+#Compares the values and datatypes of expected alerts against actual alerts
+#INputs: expected - dictionary of expected alert info
+#          actual - dictionary of actual alert info
+# Outputs: Return a list of field names containing mismatched data
 def differences(expected, actual):
     return [field for field in FIELDS
             if type(expected[field]) is not type(actual[field])
             or expected[field] != actual[field]]
 
-
+# Loads and validates an experimental replay manifest.
+# Checks required fields, experimental identifiers,
+# sensor information, timestamps, and signatures.
+# Inputs:
+#   path - Path to the CSV replay manifest.
+#   run_id - Expected experimental run identifier.
+# Outputs: Returns a dictionary mapping experimental
+# identifiers to their expected alert information.
+# Raises an exception if the manifest is invalid.
 def load_manifest(path, run_id):
     records = {}
     with path.open(encoding='utf-8', newline='') as file:
@@ -52,7 +68,16 @@ def load_manifest(path, run_id):
         raise ValueError(f'{path}: expected one sensor per manifest')
     return records
 
-
+# Verifies that an experimental EVE file contains
+# the exact alert records described in its manifest.
+# Checks for missing, duplicate, unexpected, or
+# mismatched records.
+# Inputs:
+#   path - Path to the experimental EVE file.
+#   expected - Dictionary of expected manifest records
+#              indexed by experimental identifier.
+# Outputs: None if all records match successfully.
+# Raises ValueError when inconsistencies are detected.
 def check_eve(path, expected):
     """Check that the paired EVE file contains exactly the manifest records."""
     seen = set()
@@ -77,7 +102,14 @@ def check_eve(path, expected):
     if seen != set(expected):
         raise ValueError(f'{path}: {len(set(expected) - seen)} manifest records absent from EVE')
 
-
+# Retrieves central database alert records associated
+# with a specified experimental run identifier.
+# Uses a read-only connection to preserve stored data.
+# Inputs:
+#   db_path - Path to the central SQLite database.
+#   run_id - Experimental run identifier to search for.
+# Outputs: Returns a list of matching alert dictionaries
+# ordered by receipt timestamp and alert ID.
 def load_received(db_path, run_id):
     # mode=ro prevents creation or modification of the database.
     uri = db_path.resolve().as_uri() + '?mode=ro'
@@ -90,7 +122,17 @@ def load_received(db_path, run_id):
             ORDER BY received_at, alert_id''', (f'[EXP:{run_id}:',)).fetchall()
     return [dict(row) for row in rows]
 
-
+# Calculates delivery verification statistics for
+# a specified collection of experimental alerts.
+# Identifies missing alerts, duplicate records,
+# field mismatches, and exactly-once correct storage.
+# Inputs:
+#   ids - Collection of expected experimental identifiers.
+#   expected - Dictionary of expected alert records.
+#   received - Dictionary mapping identifiers to lists
+#                       of received database records.
+# Outputs: Returns a dictionary containing delivery
+# counts, error counts, and delivery percentages.
 def summarize(ids, expected, received):
     counts = Counter()
     counts['expected'] = len(ids)
@@ -116,6 +158,13 @@ def summarize(ids, expected, received):
     return result
 
 
+#Performs a complete delivery verification for a run using replay manifests
+#eve files, and central database.
+#Calculates overall sensor delivery stats and identifies errors.
+#Inputs: args - Parsed arguments containing databse, run id, manifest paths,
+#          optional eve paths, expected alert total, and report directory
+#Outputs: Return 0 if verification passes or 1 if failed
+#Creates a detailed CSV and summary JSON 
 def verify(args):
     if args.eve and len(args.eve) != len(args.manifest):
         raise ValueError('Provide one --eve file per --manifest, in the same order.')
@@ -184,7 +233,7 @@ def verify(args):
     with (args.output / 'delivery_summary.json').open('x', encoding='utf-8') as file:
         json.dump(report, file, indent=2)
         file.write('\n')
-
+    #Print squick summaries to the console
     print('\n========== DELIVERY VERIFICATION ==========')
     print('Run:', args.run_id)
     print('EVE/manifest check:', 'PASSED' if args.eve else 'NOT REQUESTED')
@@ -197,7 +246,13 @@ def verify(args):
     print('Reports:', args.output)
     return 0 if passed else 1
 
-
+#Provides command line interface for experimental verification and validates config
+#supports --help
+#Inputs: None as function params. Accepts
+# database path, run ID, manifest paths, optional EVE
+# paths, expected total, and report directory.
+# Outputs: Returns the verification exit code,
+# or 2 if an input or processing error occurs.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', required=True, type=Path)
