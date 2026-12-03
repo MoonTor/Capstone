@@ -1,3 +1,6 @@
+# This file is the main alert generator for the final testing
+#Its purpose to replay alerts at in a controlled way
+
 import argparse
 import csv
 import json
@@ -12,7 +15,15 @@ from pathlib import Path
 
 NETWORK_FIELDS = ("src_ip", "src_port", "dest_ip", "dest_port", "proto")
 
-
+# Loads and validates alert templates from the
+#extracted EVE alert dataset.
+# Groups alerts by signature and interleaves them
+# to distribute different alert types throughout replay.
+# Inputs:
+#   path - Path to the alert template dataset.
+# Outputs: Returns a list of validated and interleaved
+# alert dictionaries.
+# Raises an exception if the dataset is invalid or empty.
 def load_templates(path):
     groups = defaultdict(list)
 
@@ -40,7 +51,19 @@ def load_templates(path):
                 templates.append(groups[signature][index])
     return templates
 
-
+#This is the main generator function
+# Generates a controlled workload by replaying validated
+# EVE alert templates at a specified generation rate.
+# Assigns fresh timestamps and unique experimental
+# identifiers while preserving the original templates.
+# Inputs:
+#   args - Parsed command-line arguments containing the
+#          dataset path, EVE output path, manifest path,
+#          run ID, sensor ID, generation rate, and count.
+# Outputs: None. Writes generated alerts to the experimental
+# EVE file and creates a CSV manifest containing the
+# expected alert information for delivery verification.
+# Prints generation statistics and the observed alert rate.
 def replay(args):
     paths = [args.dataset.resolve(), args.output.resolve(), args.manifest.resolve()]
     if len(set(paths)) != 3:
@@ -90,6 +113,7 @@ def replay(args):
                 "severity": event["alert"].get("severity"),
             })
 
+            #Flush both EVE file and amnifest after each write
             eve.write(json.dumps(event) + "\n")
             eve.flush()
             writer.writerow({
@@ -110,6 +134,7 @@ def replay(args):
             if emitted % 100 == 0 or emitted == args.count:
                 print(f"Generated {emitted}/{args.count} alerts", flush=True)
 
+    #PRint stuff to terminal for review
     print("\n========== REPLAY COMPLETE ==========")
     print("Alerts emitted:", emitted)
     if emitted > 1:
@@ -121,7 +146,15 @@ def replay(args):
     print("EVE output:", args.output)
     print("Manifest:", args.manifest)
 
-
+# Provides the command-line interface for controlled
+# alert replay and validates the supplied arguments.
+# Ensures the generation rate and alert count are valid
+# and that experimental identifiers use permitted characters.
+# Inputs: None as function parameters. Accepts dataset,
+# output, manifest, run ID, sensor ID, rate, and count
+# through command-line arguments.
+# Outputs: None. Calls replay() with the validated
+# experimental configuration.
 def main():
     parser = argparse.ArgumentParser(description="Replay controlled EVE alert workloads.")
     parser.add_argument("--dataset", required=True, type=Path)
