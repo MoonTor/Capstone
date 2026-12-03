@@ -25,20 +25,31 @@ import psutil
 from process_monitor import ProcessMonitor
 from record_event import stamp
 
-
+#Overrides the default HTTP redirect behavior so probes dont follow redirects
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
-
+# Appends an experimental record to a JSONL file
+# and synchronizes the written data with storage.
+# Inputs:path - Path to the destination log file.
+#   row - JSON-serializable record to append.
+# Outputs: None. Writes one JSON record to the log.
 def append(path, row):
     with path.open('a', encoding='utf-8') as f:
         f.write(json.dumps(row) + '\n')
         f.flush()
         os.fsync(f.fileno())
 
-
+#Contains the main logic for handling server disruptions
 class Controller:
+    # Initializes the server disruption controller and
+    # prepares the experimental configuration, log paths,
+    # HTTPS readiness probes, and Uvicorn launch command.
+    # Inputs:
+    #   self - Current Controller instance.
+    #   args - Parsed command-line experimental settings.
+    # Outputs: None. 
     def __init__(self, args):
         self.a = args
         self.root = args.server_dir.resolve()
@@ -57,13 +68,26 @@ class Controller:
         self.command = [sys.executable, '-m', 'uvicorn', 'server:app', '--host', '0.0.0.0',
                         '--port', str(args.port), '--ssl-keyfile', 'tls/server.key',
                         '--ssl-certfile', 'tls/server.crt', '--workers', '1', '--timeout-graceful-shutdown', '5']
-
+        
+    # Records an experimental milestone with its timestamps,
+    # run identity, description, and supporting evidence
+    # Inputs:
+    #   self - Current Controller instance.
+    #   event - Type of experimental milestone.
+    #   note - Description of the observed event.
+    #probe - Optional readiness probe information
+    #   when - Optional previously captured timestamps
+    #   extra - Additional event-specific information.
+    # Outputs: Returns the recorded event dictionary
     def event(self, event, note, probe=None, when=None, **extra):
         row = dict(**self.identity, event=event, **(when or stamp()), note=note, probe=probe, **extra)
         append(self.log, row)
         print(f"{row['timestamp']} {event}: {note}", flush=True)
         return row
 
+    #Verifies no matching server process exists and the port is available
+    #inputs: self -current controller instance
+    #Outputs:  None if successful
     def free_port(self):
         candidate, status = self.monitor.discover()
         if status != 'stopped':
@@ -73,6 +97,10 @@ class Controller:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(('0.0.0.0', self.a.port))
 
+    #Launches a Uvicorn server process
+    #Redirects server output to a log file
+    #Inputs: self
+    #Ouputs: Returns the PID of the new server and stores its subprocess ref in the controller
     def launch(self):
         self.free_port()
         with (self.out / 'uvicorn.log').open('a', encoding='utf-8') as log:
@@ -81,10 +109,17 @@ class Controller:
         print(f'Started owned Uvicorn PID {self.child.pid}', flush=True)
         return self.child.pid
 
+    #CHecks if the process is still running
+    #Inputs: self
+    #Outputs: none if process is going
     def alive(self):
         if self.child is None or self.child.poll() is not None:
             raise RuntimeError('Owned Uvicorn exited unexpectedly; inspect uvicorn.log')
 
+    #Performs an HTTPS request to the server root and tracks the results
+    # Inputs: self
+    #   phase - Experimental phase associated with the probe.
+    # Outputs: Returns a dictionary containing probe timing, HTTP status, success status, and error information
     def probe(self, phase):
         begin = stamp()
         result = dict(url=self.url, started=begin, phase=phase, http_status=None, success=False)
@@ -101,6 +136,11 @@ class Controller:
         append(self.probes, result)
         return result
 
+    #Repeatedly sends probes until intended server responds or deadline is reached
+    # INputs: self
+    #   phase - Experimental phase being monitored.
+    #   deadline - Monotonic time at which waiting must end.
+    # Outputs: Returns a tuple containing the successful probe and recent failed probe if needed
     def wait_ready(self, phase, deadline):
         last_failure = None
         while time.monotonic() < deadline:
@@ -118,6 +158,12 @@ class Controller:
             time.sleep(min(self.a.poll_interval, max(0, deadline-time.monotonic())))
         raise TimeoutError(f'{phase}: verified readiness not observed before deadline')
 
+    # Waits until a specified monotonic deadline while
+    # optionally verifying continued server operation.
+    #Inputs: self
+    #   deadline - Monotonic time at which waiting ends.
+    #   check_alive - Whether to verify that the owned server is running
+    #Outputs none
     def hold(self, deadline, check_alive=False):
         while time.monotonic() < deadline:
             if check_alive:
@@ -126,6 +172,9 @@ class Controller:
         if check_alive:
             self.alive()
 
+    #Confirms that the server has stopped.
+    #Input: self
+    #Output: Returns timestamps of server unavailability
     def confirm_down(self):
         # A terminated owned process plus a free listen port and refused TCP
         # connection is stronger evidence than a failed TLS check alone.
@@ -138,6 +187,17 @@ class Controller:
         except ConnectionRefusedError:
             return stamp()
 
+    #Main disruption controller method
+    #It basically checks port availability
+    #Launches Uvicorn and verifies readiness
+    #Send the configured termination signal
+    #COnfirm the termination and record the event with the event recorder tool
+    #Wait for the configured time
+    #Record the restart initiation
+    #Observes the recovery
+    #Record the experiment completion and leaves the server running
+    #Input: self
+    # Output: Return 0 if successful, 2 if the run is aborted. 
     def run(self):
         self.free_port()
         self.out.mkdir(parents=True, exist_ok=False)
@@ -242,7 +302,14 @@ class Controller:
             return 2
         return 0
 
-
+#Provides the command line interface for the server disruption experiments
+#Theres a lot which is why --help has been configured
+# Validates experimental identifiers, timing settings,
+# local network configuration, and required server files.
+# Inputs: None as function parameters. Accepts the
+# server configuration, run ID, output directory,
+# shutdown mode, and timing settings through arguments.
+# Outputs: Returns the experiment controller's exit code.
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-id', required=True)
@@ -271,7 +338,11 @@ def main():
         if a.server_ip not in local: raise ValueError('Server IP must belong to this machine')
         for file in ('server.py','tls/ca.crt','tls/server.crt','tls/server.key'):
             if not (a.server_dir/file).is_file(): raise FileNotFoundError(a.server_dir/file)
+                
         # Convert an ordinary SIGTERM to the same abort/restoration path as Ctrl+C.
+        #Inputs: signum - signal number
+        # Frame - current execution frame
+        #Ouputs: keyboard interrupt
         def interrupted(signum, frame): raise KeyboardInterrupt(f'Signal {signum}')
         signal.signal(signal.SIGTERM, interrupted)
         return Controller(a).run()
