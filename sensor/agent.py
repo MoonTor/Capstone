@@ -1,3 +1,6 @@
+#This is the main agent logic file. This file handles 
+#Alert extraction from the EVE file, forwarding and recovery.
+
 import json	#suricata writes JSON text and pythons json module converts that text into normal python dictionary
 import time	#needed to let cpu rest between alerts
 import uuid 	#needed for id's for each alert
@@ -51,6 +54,8 @@ CHECKPOINT_INTERVAL = config["checkpoint_interval"] #Interval between reader che
 #------------------------------------------------------------------
 
 #Function to send periodic "heartbeats" to the server
+#Inputs: None
+#Outputs: None
 def send_heartbeat():
 	try:
 		response = requests.post(
@@ -69,6 +74,8 @@ def send_heartbeat():
 		print(f"Heartbeat failed: {error}")
 
 #Function to schedule outgoing heatbeats that is used by a background thread
+#Input: None
+#Output: None
 def heartbeat_loop():
 	while True:
 		send_heartbeat()
@@ -77,8 +84,12 @@ def heartbeat_loop():
 retry_event = threading.Event()
 
 
-#Function that tried to enqueue a newly read alert into local storage and reader position
-#	If unsuccessful due to SQLite3 error it retries
+#Function that tried to enqueue a newly read alert into local storage and updates
+# the reader position checkpoint
+#If unsuccessful due to SQLite3 error it retries
+#Inputs: alert_data - Dictionary containing alert details
+#		file - Open EVE file used to obtain the file identity and current reader position
+#OuputsL None
 def store_alert_safely(alert_data, file):
 	while True:
 		try:
@@ -112,6 +123,11 @@ def store_alert_safely(alert_data, file):
 			time.sleep(RETRY_INTERVAL)
 
 
+# Runs in the background to forward pending alerts
+#from then local queue to the server
+# Failed transmissions remain queued. 
+#Inputs: none
+#Outputs: None, just continually forwards alerts and updates the queue 
 def retry_pending_alerts():
 	while True:
 		retry_event.clear()
@@ -180,7 +196,10 @@ heartbeat_thread = threading.Thread(
 heartbeat_thread.start()
 
 
-#Persist the current reader position
+#Persist the current reader position without sending a new alert into queue
+#Retries if SQLite error occurs.
+#Input: file - Open EVE file containing the reader position
+#Ouputs: None
 def save_position_safely(file):
 	while True:
 		try:
@@ -199,7 +218,15 @@ def save_position_safely(file):
 			time.sleep(RETRY_INTERVAL)
 
 
-#Periodically checkpoint non-alert events
+# Periodically saves reader progress while processing
+# non-alert or malformed EVE records to reduce unnecessary
+# rereading after an agent restart.
+# Inputs:
+#   file - Open EVE file being read by the agent.
+#   last_checkpoint - Monotonic time of the previous
+#                     checkpoint.
+# Outputs: Returns the updated checkpoint time if saved
+# successfully, or the previous time otherwise.
 def checkpoint_if_due(file, last_checkpoint):
 	now = time.monotonic()
 
@@ -223,7 +250,13 @@ def checkpoint_if_due(file, last_checkpoint):
 		return last_checkpoint
 
 
-#opens and reads the eve file, to parse it for specific event types
+# Main EVE reader logic.
+# Opens the configured EVE JSON file in binary mode and
+# determines where reading should begin using the saved
+# checkpoint and current file identity.
+# Continuously reads new events, filters for valid alerts,
+# extracts relevant fields, assigns a unique alert ID,
+# and stores each alert in the persistent queue.
 with open(EVE_FILE, "rb") as file:
 
 	info = os.fstat(file.fileno())
