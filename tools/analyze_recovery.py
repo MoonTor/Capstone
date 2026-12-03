@@ -1,3 +1,4 @@
+#This tool is used for analyzing disruption and recovery behavior
 """Analyze one disruption run using validated EVE/manifest input and SQLite receipts."""
 import argparse
 import csv
@@ -11,18 +12,35 @@ from pathlib import Path
 
 from verify_delivery import load_manifest, check_eve, load_received, get_id, differences
 
-
+#Converts an ISO-formatted timestamp t oa UTC datetime
+#Inputs: value- timestamp string
+#Outputs: returns the partsed datetime in UTC
 def dt(value):
     t = datetime.fromisoformat(value.replace('Z', '+00:00'))
     if t.tzinfo is None:
         raise ValueError('Timezone required: ' + value)
     return t.astimezone(timezone.utc)
 
-
+#Calculates elapsed time between two datetime objects
+# Inputs:
+#   end - Ending datetime of the measured interval.
+#   start - Starting datetime of the measured interval.
+# Outputs: Returns the elapsed time in seconds rounded
+# to six decimal places, or None if either timestamp
+# is unavailable.
 def seconds(end, start):
     return round((end-start).total_seconds(), 6) if end is not None and start is not None else None
 
-
+# Loads and validates the experimental event log.
+# Checks run identity, reference host, system boot,
+# timestamp ordering, duplicate milestones, and
+# required milestone prerequisites.
+# Inputs:
+#   path - Path to the JSONL experimental event log.
+#   run - Expected experimental run identifier.
+# Outputs: Returns a dictionary mapping milestone
+# names to their recorded event information.
+# Excludes note events from the returned dictionary.
 def events(path, run):
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     if not rows or rows[0]['event'] != 'experiment_started' or rows[-1]['event'] != 'experiment_finished':
@@ -46,15 +64,41 @@ def events(path, run):
         raise ValueError('Missing prerequisite milestone')
     return by
 
-
+# Retrieves the UTC timestamp of a specified
+# experimental milestone.
+# Inputs:
+#   by - Dictionary containing validated event milestones.
+#   key - Name of the requested milestone.
+# Outputs: Returns the milestone timestamp as a UTC
+# datetime object, or None if the milestone is absent.
 def event_time(by, key):
     return dt(by[key]['timestamp']) if key in by else None
 
-
+# Calculates the elapsed time between two experimental
+# milestones using their monotonic nanosecond timestamps.
+# Inputs:
+#   by - Dictionary containing validated event milestones.
+#   end - Name of the ending milestone.
+#   start - Name of the starting milestone.
+# Outputs: Returns elapsed seconds rounded to six
+# decimal places, or None if either milestone is absent.
 def elapsed(by, end, start):
     return round((by[end]['monotonic_ns']-by[start]['monotonic_ns'])/1e9, 6) if end in by and start in by else None
 
-
+# Performs recovery analysis for a controlled
+# disruption experiment using validated experimental data.
+# Classifies generated alerts by disruption phase,
+# verifies received records, calculates recovery metrics,
+# identifies timing uncertainty, and summarizes queue depth.
+# Inputs:
+#   a - Parsed command-line arguments containing the
+#       experimental run ID, database, event log,
+#       manifests, EVE files, affected sensors,
+#       optional sensor metrics, timing uncertainty,
+#       receipt host, expected total, and output directory.
+# Outputs: None. Creates detailed CSV and summary JSON
+# recovery reports and prints the analysis results.
+# Records warnings for timing or delivery inconsistencies.
 def analyze(a):
     if len(a.manifest) != len(a.eve):
         raise ValueError('Supply one EVE per manifest in corresponding order')
@@ -125,6 +169,18 @@ def analyze(a):
     if not restart: warnings.append('No restart recorded; outage duration is a lower bound through observation cutoff')
     if unexpected: warnings.append('Unexpected run rows present; inspect delivery verifier')
     if late: warnings.append('Rows received after observation cutoff excluded from recovery results')
+    # Calculates delivery and recovery statistics for
+    # a specified collection of experimental alert records.
+    # Identifies the outage-generated cohort and measures
+    # its recovery completeness, delivery resumption time,
+    # and complete outage recovery duration when valid.
+    # Inputs:
+    #   group - Collection of analyzed experimental records.
+    # Uses restart, readiness, and uncertainty information
+    # from the enclosing analyze() function.
+    # Outputs: Returns a dictionary containing delivery
+    # counts, error counts, outage recovery percentages,
+    # recovery durations, and boundary uncertainty counts.
     def summary(group):
         cohort=[r for r in group if r['phase']=='confirmed_outage']
         complete=bool(cohort) and all(r['first_correct'] is not None for r in cohort)
@@ -191,7 +247,15 @@ def analyze(a):
     print(json.dumps({k:v for k,v in report.items() if k!='event_markers'},indent=2))
     print('Reports:',a.output)
 
-
+# Provides the command-line interface for recovery
+# analysis and validates its experimental configuration.
+# Inputs: None as function parameters. Accepts the
+# run ID, database, event log, manifests, EVE files,
+# expected total, affected sensors, optional metrics,
+# timing uncertainty, receipt host, and output directory.
+# Outputs: None on successful completion.
+# Calls analyze() using the validated arguments.
+# Exits with status 2 if validation or analysis fails.
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-id',required=True);p.add_argument('--db',type=Path,required=True)
