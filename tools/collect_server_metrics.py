@@ -1,3 +1,5 @@
+#This tool was created to continually collect metrics on the server during experiments
+
 """Collect server metrics continuously across Uvicorn process restarts."""
 import argparse
 import csv
@@ -11,7 +13,12 @@ from pathlib import Path
 import psutil
 from process_monitor import ProcessMonitor
 
-
+#Queries the database to retrieve the total number of alerts
+#Uses read-only to avoid modifying entries
+# Inputs:
+#   db_path - Path to the central SQLite database.
+# Outputs: Returns the total number of records
+# stored in the alerts table.
 def get_alert_count(db_path):
     uri = db_path.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as conn:
@@ -20,11 +27,31 @@ def get_alert_count(db_path):
 
 class AlertCounter:
     """Use the interval between successful DB reads for throughput."""
+    # Initializes the alert counter used to measure
+    # changes in the central database's alert count.
+    # Inputs:
+    #   self - Current AlertCounter instance
+    #   db_path - Path to the central SQLite database
+    # Outputs: None. Initializes the previous count,
+    # measurement timestamp, and gap tracking attributes.
     def __init__(self, db_path):
         self.db_path = db_path
         self.previous_count = None
         self.previous_time = None
         self.gap = False
+        
+
+
+    # Samples the central database alert count and calculates
+    #the number of newly stored alerts and their receipt rate.
+    # Uses the elapsed time between successful measurements
+    # to account for  temporary database unavailability.
+    # Resets the baseline if the database count decreases.
+    #Inputs - self
+    # Outputs: Returns a tuple containing the total alert
+    # count, count increase, alerts per second, elapsed
+    # database measurement interval, and measurement status.
+    # Returns unavailable values when a database query fails.
 
     def sample(self):
         try:
@@ -50,7 +77,18 @@ class AlertCounter:
         self.gap = False
         return count, delta, rate, elapsed, status
 
-
+#Continuosusly collect central server metrics
+#Automatically detects new Uvicorn process thanks to Process monitor tool
+# Inputs
+# Inputs:
+#   pid - Optional initial server PID validation.
+#   db_path - Path to the central SQLite database.
+#   output_path - Destination CSV file.
+#   interval - Requested sampling interval in seconds.
+#   server_dir - Expected Uvicorn working directory.
+# Outputs: None. Creates a CSV containing timestamped
+# server resource and alert receipt measurements until
+# interrupted by the user.
 def collect_metrics(pid, db_path, output_path, interval, server_dir):
     monitor = ProcessMonitor("server", server_dir, pid)
     counter = AlertCounter(db_path)
@@ -96,7 +134,9 @@ def collect_metrics(pid, db_path, output_path, interval, server_dir):
         except KeyboardInterrupt:
             print("\nMetrics collection stopped.")
 
-
+#Provides command line interface for the metric collector
+#Inputs: None
+#Outputs: None
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pid", type=int, help="Optional initial PID check; replacements are discovered automatically")
