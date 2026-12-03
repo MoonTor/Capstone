@@ -1,3 +1,4 @@
+#This tool was originally created to record experiemental milestones or "events"
 """Record observed experimental milestones on one Linux reference host."""
 import argparse
 import fcntl
@@ -11,15 +12,24 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+#Labels for different experiment events
 EVENTS = ('experiment_started', 'disruption_started', 'restart_initiated',
           'service_ready', 'backlog_cleared', 'experiment_finished', 'note')
 
-
+# Generates timestamps for experimental event logging.
+# Outputs: Returns a dictionary containing the current UTC timestamp and monotonic time in ns
 def stamp():
     return dict(timestamp=datetime.now(timezone.utc).isoformat(timespec='microseconds'),
                 monotonic_ns=time.monotonic_ns())
 
-
+# Records a timestamped experimental milestone in
+# a JSONL event log after validating the event sequence.
+#has an optional HTTPS readiness verification.
+# Inputs: None as function parameters.
+# Accepts the log path, run ID, event type, note, and optional probe settings
+#Through the command-line arguements
+# Outputs: Returns 0 when the event is successfully recorded
+# Exits with status 2 if validation or recording fails.
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--log', type=Path, required=True)
