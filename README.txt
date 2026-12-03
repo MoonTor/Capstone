@@ -330,6 +330,6 @@ Run interruptions only on dedicated authorized experimental systems. The control
 - Heartbeat status measures recent communication, not full intrusion detection coverage or proof that all alerts were forwarded.
 - Forwarding latency includes agent processing, queue waiting, transmission, and server receipt timing. It is not packet-to-detection latency.
 - This is a research prototype for a controlled environment. Restrict access to the server and use trusted TLS certificates and separate authentication tokens.
-- Never publish private keys, token files, real sensor configuration, runtime databases, or logs containing sensitive network information. Keep secrets outside the repository; the .gitignore to protect private info.
+- Never publish private keys, token files, real sensor configuration, runtime databases, or logs containing sensitive network information. Keep secrets outside the repository. Use the .gitignore to protect private info.
 
 For the experimental results, design rationale, and evaluation methodology, refer to the accompanying capstone thesis and supplementary materials.
