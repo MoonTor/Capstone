@@ -1,3 +1,5 @@
+#This tool is used to analyze alert forwarding latency by comparing the original EVE timestamps
+#    against the central server's receipt timestamp
 import sqlite3
 import csv
 import argparse
@@ -10,6 +12,8 @@ from contextlib import closing
 
 
 # Convert a timestamp into a timezone-aware UTC datetime
+#Input: value - timestamp
+#OUtput: the UTC time
 def parse_timestamp(value):
 
     parsed = datetime.fromisoformat(
@@ -23,6 +27,8 @@ def parse_timestamp(value):
 
 
 # Format timestamps to match the server database
+#Input: value - timestamps
+#Output: server formatted timestamp
 def database_timestamp(value):
 
     return value.isoformat(
@@ -31,6 +37,13 @@ def database_timestamp(value):
 
 
 # Retrieve alerts received during an experiment
+# Inputs:
+#   db_path - Path to the central SQLite database.
+#   start - Inclusive beginning of the observation window.
+#   end - Exclusive end of the observation window.
+# Outputs: Returns a list of database rows containing
+# alert IDs, sensor IDs, generation timestamps,
+# and receipt timestamps ordered by receipt time.
 def get_alerts(db_path, start, end):
 
     database_uri = db_path.resolve().as_uri() + "?mode=ro"
@@ -58,6 +71,13 @@ def get_alerts(db_path, start, end):
 
 
 # Calculate a percentile using the nearest-rank method
+#USed to calculate the P95 nad P99 forwarding latency
+# Inputs:
+#   values - Nonempty collection of numerical measurements.
+#   percent - Desired percentile between 0 exclusive
+#             and 100 inclusive.
+# Outputs: Returns the measurement at the calculated
+# percentile rank.
 def percentile(values, percent):
 
     ordered = sorted(values)
@@ -69,7 +89,11 @@ def percentile(values, percent):
     return ordered[index]
 
 
-# Print readable statistics
+# Print readable statistics to the window
+# Inputs:
+#   label - Name identifying the measurement group.
+#   values - Collection of latency measurements in ms.
+# Outputs: None.
 def print_summary(label, values):
 
     print(f"\n--- {label} ---")
@@ -96,6 +120,17 @@ def print_summary(label, values):
 
 
 # Main latency analysis function
+#Calculates alert forwarding latency for records in the experiemntal window
+#Identifies invalid or negative latenct and previous alerts
+# Inputs:
+#   db_path - Path to the central SQLite database.
+#   output_path - Destination CSV file.
+#   start - Beginning of the observation window.
+#   end - End of the observation window.
+# Outputs: None. Creates a CSV containing individual
+# latency measurements and measurement statuses.
+# Prints overall and per-sensor descriptive statistics
+# using valid latency measurements.
 def analyze_latency(db_path, output_path, start, end):
 
     alerts = get_alerts(db_path, start, end)
@@ -194,6 +229,8 @@ def analyze_latency(db_path, output_path, start, end):
 
 
 # Command-line configuration
+# Accepts the database path, output path, and observation
+# window timestamps before invoking analyze_latency().
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(
