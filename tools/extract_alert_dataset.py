@@ -1,10 +1,21 @@
+#This tool was created to help prepare the custom dataset in testing
+#Its purpose is to extract Suricata Alerts from the EVE file 
+
 import argparse
 import json
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-
+# Extracts alert records from a Suricata EVE JSON file
+# while excluding non-alert events.
+# Sorts the extracted alerts chronologically and writes
+# them to a separate dataset file.
+# Inputs:input_path - Path to the original EVE JSON file.
+#   output_path - Destination path for the alert dataset.
+# Outputs: None. Creates the extracted dataset and prints
+# statistics regarding its contents.
+# Prevents overwriting an existing output file.
 def extract_alerts(input_path, output_path):
     alerts = []
     total_events = 0
@@ -58,6 +69,7 @@ def extract_alerts(input_path, output_path):
         for alert in alerts
     )
 
+    #Terminal print to review stuff
     print("\n========== DATASET EXTRACTION ==========")
     print("Total EVE events:", total_events)
     print("Extracted alerts:", len(alerts))
@@ -75,7 +87,12 @@ def extract_alerts(input_path, output_path):
 
     print("\nDataset saved to:", output_path)
 
-
+# Provides the command-line interface for the dataset extraction tool and 
+#parses the required file paths.
+# Inputs: None as function parameters. Accepts the
+# --input and --output command-line arguments.
+# Outputs: None. Calls extract_alerts() using the
+#supplied input and output paths.
 def main():
     parser = argparse.ArgumentParser(
         description="Extract alert records from Suricata EVE JSON."
