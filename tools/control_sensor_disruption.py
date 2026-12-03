@@ -1,3 +1,5 @@
+#This tool was designed to help control sensor disrupts for the final testing
+#Very similar to the server controller disruptor
 """Automate an abrupt agent-only interruption (B02) on one Linux sensor.
 The central server must remain available. Run as the agent's normal user.
 Owns only children launched by this controller; never signals external PIDs.
@@ -19,7 +21,12 @@ from contextlib import closing
 from process_monitor import ProcessMonitor
 from record_event import stamp
 
-
+# Appends an experimental record to a JSONL log file
+# and synchronizes the written data with storage.
+# Inputs:
+#   path - Path to the destination log file.
+#   row - JSON-serializable record to append.
+# Outputs: None. Writes one JSON record to the log.
 def append(path, row):
     with path.open('a', encoding='utf-8') as f:
         f.write(json.dumps(row) + '\n')
@@ -28,6 +35,14 @@ def append(path, row):
 
 
 class Controller:
+    # Initializes the sensor disruption controller and
+    # loads the sensor's local configuration.
+    # Validates the sensor identity and EVE file path
+    # and prepares the process monitor and log locations.
+    # Inputs:
+    #   self - Current Controller instance.
+    #   a - Parsed command-line experimental settings
+    # Outputs: None.
     def __init__(self, a):
         self.a = a
         self.root = a.agent_dir.resolve()
@@ -46,17 +61,33 @@ class Controller:
         self.started = False
         self.generation = 0
 
+    # Records a timestamped sensor disruption milestone
+    # Inputs: self
+    #   event - Type of experimental milestone.
+    #   note - Description of the observed event.
+    #   when - Optional previously captured timestamps.
+    #   extra - Additional event-specific information.
+    # Outputs: Returns the recorded event dictionary
     def event(self, event, note, when=None, **extra):
         row = dict(**self.identity, event=event, **(when or stamp()), note=note, probe=None, **extra)
         append(self.out/'events.jsonl', row)
         print(f"{row['timestamp']} {event}: {note}", flush=True)
         return row
 
+    # Verifies that no matching sensor agent is running
+    # Prevents the controller from launching an additional agent
+    #Inputs: seldf
+    #Outputs: None if no agent is found
     def ensure_absent(self):
         _, status = self.monitor.discover()
         if status != 'stopped':
             raise RuntimeError(f'Existing agent or uncertain discovery ({status}); stop it manually first')
 
+    #Used to get a snapshot of the reader checpoint and persistant queue
+    # Validates the saved checkpoint against the current file size 
+    #Inputs: self
+    #Outputs: Returns a dictionary containing timestamps, alert count
+    #    checkpoint offset, validity, and eve file size
     def snapshot(self):
         with closing(sqlite3.connect(self.db.as_uri()+'?mode=ro', uri=True, timeout=.2)) as conn:
             conn.execute('BEGIN')
@@ -67,6 +98,10 @@ class Controller:
         return dict(**stamp(), pending=count, checkpoint_offset=state[2] if state else None,
                     checkpoint_valid=valid, eve_size=info.st_size)
 
+    #Launches a controller owned sensor agent
+    #Creates a separate log for each process
+    #Inputs: self
+    #Outputs None
     def launch(self):
         self.ensure_absent()
         self.generation += 1
@@ -78,10 +113,18 @@ class Controller:
                                           start_new_session=True)
         print(f'Started owned agent PID {self.child.pid}', flush=True)
 
+    #Verifies that the agent is still running
     def alive(self):
         if self.child is None or self.child.poll() is not None:
             raise RuntimeError('Owned agent exited unexpectedly; inspect its log')
 
+    #Waits until the specified deadline, can also verify expected state
+    #INputs: self
+    #   deadline - Monotonic time at which waiting ends.
+    #   alive - Whether to verify continued agent operation.
+    #   absent - Whether to verify that the agent remains stopped.
+    # Outputs: None. Completes when the deadline is reached.
+    # Raises an exception if a requested state check fails.
     def hold(self, deadline, alive=False, absent=False):
         while time.monotonic() < deadline:
             if alive: self.alive()
@@ -90,6 +133,13 @@ class Controller:
         if alive: self.alive()
         if absent: self.ensure_absent()
 
+    # Monitors the current agent's output log for evidence
+    # of a successful heartbeat and EVE reader initialization.
+    #Also validates reader checkpoint and readiness
+    #Inputs: self
+    #   phase - Experimental phase being monitored.
+    #   deadline - Monotonic readiness verification deadline.
+    # Outputs: Returns a tuple containing the readiness timstamps and checkpoint snapshot
     def wait_ready(self, phase, deadline):
         # New log per child; never accept a previous process's acknowledgement.
         heartbeat = reader = False
@@ -119,6 +169,19 @@ class Controller:
                 time.sleep(min(self.a.poll_interval, max(0, deadline-time.monotonic())))
         raise TimeoutError(f'{phase}: fresh heartbeat and reader readiness not observed')
 
+    #Main controller for the disruption event
+    #1. Validates initial queue and EVE file
+    #2. Launches the agent and verifies readiness
+    #3. Waits until scheduled disruption
+    #4. Terminates agent with SIGKILL
+    #5. Confirm termination and record checkpoint snapshot
+    #6. Maintin the outage period
+    #7. Verify checkpoint validity before restart
+    #8. Launch the replacement agent and verify
+    #9. COmplete the observation perios and record the result
+    #Input: self
+    #Output Returns 0 if successful or 2 if aborted. 
+    #Records in log files
     def run(self):
         self.ensure_absent()
         state = self.snapshot()
@@ -180,7 +243,12 @@ class Controller:
             print(f'Run incomplete; verify agent manually. Active owned PID: {pid}',file=sys.stderr)
             return 2
 
-
+#Provides command line interface and support --help
+#Validates setting before run.
+#INputs: None as function parameters. Accepts
+# run ID, sensor ID, agent directory, output directory,
+# and experimental timing settings through arguments
+# Outputs: Returns the controller's experiment exit code.
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-id',required=True)
@@ -198,6 +266,7 @@ def main():
     if not all(re.fullmatch(r'[A-Za-z0-9_-]+',x) for x in (a.run_id,a.sensor_id)): p.error('Invalid ID')
     if any(not math.isfinite(v) or v<=0 for v in (a.before,a.outage,a.observe,a.poll_interval,a.ready_timeout,a.stop_timeout)): p.error('Durations must be finite and positive')
     if a.start_epoch is not None and (not math.isfinite(a.start_epoch) or a.start_epoch<=time.time()): p.error('Start epoch must be in the future')
+    # Converts a termination signal into KeyboardInterrupt
     def interrupt(signum,frame): raise KeyboardInterrupt(f'Signal {signum}')
     signal.signal(signal.SIGTERM,interrupt)
     try: return Controller(a).run()
