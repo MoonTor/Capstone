@@ -1,3 +1,5 @@
+#This is the main database script to handles permanent alert storage,
+#PRevents duplicates, heartbeat records, and sensor availability
 import sqlite3
 from pathlib import Path
 from contextlib import closing
@@ -6,6 +8,13 @@ from datetime import datetime, timezone
 #Store the database next to the server code inside /data
 DB_PATH = Path(__file__).resolve().parent / "data" / "alerts.db"
 
+
+# Initializes the central SQLite database by creating
+# the data directory, alerts table, heartbeat table,
+# and sensor/timestamp index if they do not exist.
+# Inputs:None. Uses DB_PATH for the database location.
+# Outputs: None. Initializes database structures
+# without overwriting existing records.
 def initialize_database():
 	# Create the data directory if it doesn't exist
 	DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -47,8 +56,15 @@ def initialize_database():
 				)
 			""")
 
-# This function saves the incoming alert in the alerts table
-#	ON CONFLICT prevents duplicates from being inserted
+# Stores an incoming alert in the central database.
+# Uses the alert ID as the primary key to prevent
+# duplicate records from being inserted.
+# Inputs:
+#   alert - Dictionary containing the alert details
+#           and its assigned unique identifier.
+# Outputs: Returns True if the alert was inserted,
+# or False if the alert ID already exists.
+# Existing alert records remain unchanged.
 def save_alert(alert:dict):
 	with closing(sqlite3.connect(DB_PATH)) as conn:
 		with conn:
@@ -69,7 +85,12 @@ def save_alert(alert:dict):
 			# Return boolean for if alert was successfully inserted
 			return cursor.rowcount == 1
 
+
+
 #This function saves incoming heartbeat pulses from the sensors
+#USes the central servers UTC timestamp
+#INputs: sensor_id- Unique identifier of the reporting sensors.
+#Outputs: Returns the timestamp of the heartbeat
 def save_heartbeat(sensor_id: str) -> str:
 	#Record the time the server received heartbeat
 	received_at = datetime.now(timezone.utc).isoformat(
@@ -93,6 +114,12 @@ def save_heartbeat(sensor_id: str) -> str:
 
 #This function gets the sensor status by querying the last known heartbeat
 #Based of the assigned time interval the sensor status may be deemed "offline"
+# Inputs:
+#   sensor_id - Identifier of the sensor being queried.
+# Outputs: Returns a dictionary containing the sensor's
+# status, latest heartbeat timestamp, elapsed time,
+# and heartbeat count when available.
+#Returns an unknown status if no heartbeat record exists.
 def get_sensor_status(sensor_id: str):
 	with closing(sqlite3.connect(DB_PATH)) as conn:
 		row = conn.execute("""
@@ -131,6 +158,8 @@ def get_sensor_status(sensor_id: str):
 	}
 
 #Retrieve alert stats for dashboard
+#Inputs: none
+# OUtputs: Returns a dictionary containing the total alert and severity count
 def get_alert_statistics():
 	with closing(sqlite3.connect(DB_PATH)) as conn:
 		row = conn.execute("""
@@ -147,6 +176,10 @@ def get_alert_statistics():
 		}
 
 #Retrive the most recent alerts
+# Orders alerts by receipt timestamp and converts
+# the selected database records into dictionaries.
+#Inputs: limit - Max number of alert to retrieve. Default 10
+# Output: Returns a list of recent alert dictionaries. 
 def get_recent_alerts(limit=10):
 	with closing(sqlite3.connect(DB_PATH)) as conn:
 		rows = conn.execute("""
