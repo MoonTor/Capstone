@@ -18,7 +18,9 @@
             <h1>Centralized NIDS Dashboard</h1>
             <p>Network Intrusion Detection Monitoring</p>
         </header>
-
+		
+		<!-- Displays aggregate system stats like total alerts,
+     available sensors, and high-severity alerts-->
         <section class="stats">
             <div class="card">
                 <h3>Total Alerts</h3>
@@ -36,12 +38,14 @@
             </div>
         </section>
 
+		<!-- Displays the availability and heartbeat information -->
         <section class="panel">
             <h2>Sensor Status</h2>
             <p id="last-updated">Waiting for data...</p>
 	    <div id="sensor-status-list"> Loading sensor information...</div>
         </section>
 
+		<!-- Displays recently received alerts in a table.-->
         <section class="panel">
             <h2>Recent Alerts</h2>
             <p>Recent alerts will appear here.</p>
@@ -69,6 +73,10 @@
 <script>
     let refreshInProgress = false;
 
+	// Retrieves current monitoring information from the central
+	// server and dynamically updates the dashboard.
+	// Inputs: None. Retrieves JSON data from /dashboard/data.
+// Outputs: Returns a Promise with no explicit data value.
     async function refreshSensorStatus() {
         if (refreshInProgress) return;
         refreshInProgress = true;
