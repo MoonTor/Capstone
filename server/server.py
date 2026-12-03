@@ -1,3 +1,5 @@
+#This is the main server python script that handles the central API operations
+
 from fastapi import FastAPI, Depends	#main api framework
 from pydantic import BaseModel	#used for data structure
 from typing import Optional	#used for optional alert fields
@@ -45,6 +47,8 @@ app = FastAPI()
 dashboard_security = HTTPBasic()
 
 #Ensure monitoring is secure and can only be accessed through the monitoring token
+# Inputs: credentials - HTTP basic authentication credentials containing a username and password
+# Outputs: None if authentication is successful
 def authenticate_dashboard(credentials: HTTPBasicCredentials = Depends(dashboard_security)):
 
 	#Uses "monitor" for username and the monitoring token for the password
@@ -92,6 +96,14 @@ class Heartbeat(BaseModel):
 
 
 #Function to authenticate sensors
+# Authenticates an incoming sensor request by validating
+# its Bearer token against the expected token associated
+# with the specified sensor ID.
+# Inputs:
+#   sensor_id - Identifier of the requesting sensor.
+#   authorization - HTTP Authorization header containing
+#                   the Bearer authentication token.
+# Outputs: None if authentication is successful.
 def authenticate_sensor(sensor_id: str, authorization: str | None):
 	
 	#Find the expectedtoken
@@ -124,6 +136,16 @@ def root():
 
 #Alerts endpoint
 @app.post("/alerts")
+# Receives incoming alert requests from the sensors.
+#Authenticates the requesting sensor, converts the
+# validated alert into a dictionary, and attempts to
+# store it in the central database.
+# Inputs: alert - Validated Alert model containing alert details.
+#   authorization - HTTP Bearer authentication header.
+# Outputs: Returns a dictionary containing receipt status,
+# alert ID, and whether a new database record was inserted.
+# Duplicate alerts are acknowledged without being stored
+# again. Unauthorized requests raise an HTTP 401 exception.
 def receive_alert(alert: Alert, authorization: str | None = Header(default=None)):
 
 	#Authenticate the sensor
@@ -149,6 +171,15 @@ def receive_alert(alert: Alert, authorization: str | None = Header(default=None)
 
 #Heartbeat Endpoint
 @app.post("/heartbeat")
+# Receives heartbeat requests from the sensors.
+#Authenticates the requesting sensor and updates its
+# latest heartbeat information in the central database.
+#Inputs:heartbeat - Validated Heartbeat model containing
+#          the reporting sensor ID.
+#   authorization - HTTP Bearer authentication header.
+# Outputs: Returns a dictionary containing receipt status,
+# sensor ID, and the server-generated receipt timestamp.
+# Unauthorized requests raise an HTTP 401 exception.
 def receive_heartbeat(
 	heartbeat: Heartbeat,
 	authorization: str | None = Header(default=None)
@@ -170,6 +201,15 @@ def receive_heartbeat(
 
 #Endpoint for sensor status
 @app.get("/sensors/{sensor_id}/status")
+# Retrieves the current availability status of a
+# specified sensor
+# Validates the provided monitoring Bearer token before
+# querying the central database.
+# Inputs: sensor_id - Identifier of the sensor being queried.
+#   authorization - HTTP Authorization header containing
+#                   the monitoring token.
+# Outputs: Returns a dictionary containing the sensor's
+# calculated status and available heartbeat information.
 def sensor_status(
 	sensor_id: str,
 	authorization: str | None = Header(default=None)
@@ -197,6 +237,15 @@ def sensor_status(
 
 #Endpoint for monitoring dashboard
 @app.get("/dashboard", response_class=HTMLResponse)
+# Serves the centralized monitoring dashboard HTML page.
+# Requires successful HTTP Basic authentication before
+# allowing access to the dashboard.
+# Inputs:
+#   request - Incoming FastAPI request object.
+#Authentication dependency used to verify
+#       monitoring credentials before execution.
+# Output:Returns the rendered dashboard.html
+# template as an HTML response.
 def dashboard(request: Request, _: None = Depends(authenticate_dashboard)):
 
 	return templates.TemplateResponse(
@@ -206,6 +255,10 @@ def dashboard(request: Request, _: None = Depends(authenticate_dashboard)):
 
 
 @app.get("/dashboard/data")
+#Queries dfatabase to provide stats to the dashboard
+#INputs: _ - authentication dependcy
+#Outputs: Returns a dictionary containing sensor information, alerts stats,
+# and recent alerts
 def dashboard_data(_: None = Depends(authenticate_dashboard)):
 	sensors = []
 	available_count = 0
