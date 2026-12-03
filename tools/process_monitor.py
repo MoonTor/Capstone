@@ -1,4 +1,4 @@
-#This file is needed to allow aid in controlled disruption events. 
+#This file is needed to allow aid in controlled disruption events.
 #Without this there was no way to collect metrics on disrupted devices during disruption events
 #because the tracked process would get assigned a new id
 """Restart-aware process sampling for the single-process NIDS deployment."""
@@ -95,14 +95,14 @@ class ProcessMonitor:
                 raise ValueError(f"Cannot validate initial {kind} PID {initial_pid}") from exc
 
     # Determines whether a process belongs to the intended
-# NIDS application by checking its command line,
-# working directory, and running state.
-# Inputs:
-#   self - Current ProcessMonitor instance.
-#   process - Psutil process object being evaluated.
-# Outputs: Returns True if the process matches the
-# configured application and is running without being
-# a zombie, otherwise False.
+    # NIDS application by checking its command line,
+    # working directory, and running state.
+    # Inputs:
+    #   self - Current ProcessMonitor instance.
+    #   process - Psutil process object being evaluated.
+    # Outputs: Returns True if the process matches the
+    # configured application and is running without being
+    # a zombie, otherwise False.
     def matches(self, process):
         argv = process.cmdline()
         if not command_matches(argv, self.kind):
@@ -113,16 +113,16 @@ class ProcessMonitor:
         if self.kind == "agent" and (cwd / argv[1]).resolve() != (cwd / "agent.py").resolve():
             return False
         return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
-        
-# Scans running processes to locate the configured
-# NIDS application, including replacement processes
-# created following a restart.
-# Inputs:
-#   self - Current ProcessMonitor instance.
-# Outputs: Returns a tuple containing the matching
-# Psutil process object and its discovery status.
-# Returns None as the process when discovery is
-# unsuccessful, ambiguous, or access is denied
+
+    # Scans running processes to locate the configured
+    # NIDS application, including replacement processes
+    # created following a restart.
+    # Inputs:
+    #   self - Current ProcessMonitor instance.
+    # Outputs: Returns a tuple containing the matching
+    # Psutil process object and its discovery status.
+    # Returns None as the process when discovery is
+    # unsuccessful, ambiguous, or access is denied
     def discover(self):
         candidates = []
         inaccessible = False
@@ -147,13 +147,13 @@ class ProcessMonitor:
         if not candidates:
             return None, "stopped"
         return candidates[0], "running"
-# Discovers the current process and collects it resource measurements
+    # resource measurements.
     #Detects replacement proccesses and resets the CPU baseline
-# Inputs:
-#   self - Current ProcessMonitor instance.
-# Outputs: Returns a ProcessSample containing resource
-# measurements, process identity, and measurement status.
-# Returns unavailable measurements when no valid process
+    # Inputs:
+    #   self - Current ProcessMonitor instance.
+    # Outputs: Returns a ProcessSample containing resource
+    # measurements, process identity, and measurement status.
+    # Returns unavailable measurements when no valid process
     def sample(self):
         candidate, status = self.discover()
         if candidate is None:

@@ -1,5 +1,5 @@
 #This tool was created to help prepare the custom dataset in testing
-#Its purpose is to extract Suricata Alerts from the EVE file 
+#Its purpose is to extract Suricata Alerts from the EVE file
 
 import argparse
 import json
@@ -87,7 +87,7 @@ def extract_alerts(input_path, output_path):
 
     print("\nDataset saved to:", output_path)
 
-# Provides the command-line interface for the dataset extraction tool and 
+# Provides the command-line interface for the dataset extraction tool and
 #parses the required file paths.
 # Inputs: None as function parameters. Accepts the
 # --input and --output command-line arguments.

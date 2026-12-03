@@ -39,7 +39,7 @@ class AlertCounter:
         self.previous_count = None
         self.previous_time = None
         self.gap = False
-        
+
 
 
     # Samples the central database alert count and calculates

@@ -164,7 +164,7 @@ def summarize(ids, expected, received):
 #Inputs: args - Parsed arguments containing databse, run id, manifest paths,
 #          optional eve paths, expected alert total, and report directory
 #Outputs: Return 0 if verification passes or 1 if failed
-#Creates a detailed CSV and summary JSON 
+#Creates a detailed CSV and summary JSON
 def verify(args):
     if args.eve and len(args.eve) != len(args.manifest):
         raise ValueError('Provide one --eve file per --manifest, in the same order.')

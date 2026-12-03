@@ -4,14 +4,14 @@ from fastapi import FastAPI, Depends	#main api framework
 from pydantic import BaseModel	#used for data structure
 from typing import Optional	#used for optional alert fields
 from database import (
-	save_alert, 
-	save_heartbeat, 
-	get_sensor_status, 
+	save_alert,
+	save_heartbeat,
+	get_sensor_status,
 	get_alert_statistics,
 	get_recent_alerts)    #import the save functions from database.py
 from fastapi import Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles 
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pathlib import Path
@@ -24,7 +24,7 @@ MONITOR_TOKEN_PATH = Path.home() / "nids-secrets" / "monitor.token"
 
 MONITOR_TOKEN = MONITOR_TOKEN_PATH.read_text(encoding="utf-8").strip()
 
-if not MONITOR_TOKEN: 
+if not MONITOR_TOKEN:
 	raise RuntimeError("Monitoring token is empty")
 
 #Load authentication tokens for sensors
@@ -105,7 +105,7 @@ class Heartbeat(BaseModel):
 #                   the Bearer authentication token.
 # Outputs: None if authentication is successful.
 def authenticate_sensor(sensor_id: str, authorization: str | None):
-	
+
 	#Find the expectedtoken
 	expected_token = SENSOR_TOKENS.get(sensor_id)
 
@@ -154,7 +154,7 @@ def receive_alert(alert: Alert, authorization: str | None = Header(default=None)
 
 	#If authentication successfull begin save-alert process
 	alert_data = alert.model_dump()
-	
+
 	# Save the alert into the SQLite database
 	stored = save_alert(alert_data)
 
@@ -162,7 +162,7 @@ def receive_alert(alert: Alert, authorization: str | None = Header(default=None)
 		print(f"Alert stored: {alert.alert_id}")
 	else:
 		print(f"Duplicate alert skipped: {alert.alert_id}")
-	
+
 	return {
 		"status": "received",
 		"alert_id": alert.alert_id,

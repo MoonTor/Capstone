@@ -1,5 +1,5 @@
 #This is the server controller tool that is used to control a simulated server
-    #outage with multiple arguments for configuration. 
+    #outage with multiple arguments for configuration.
 
 
 """Automate a single central-server process outage in the experiments.
@@ -49,7 +49,7 @@ class Controller:
     # Inputs:
     #   self - Current Controller instance.
     #   args - Parsed command-line experimental settings.
-    # Outputs: None. 
+    # Outputs: None.
     def __init__(self, args):
         self.a = args
         self.root = args.server_dir.resolve()
@@ -68,7 +68,7 @@ class Controller:
         self.command = [sys.executable, '-m', 'uvicorn', 'server:app', '--host', '0.0.0.0',
                         '--port', str(args.port), '--ssl-keyfile', 'tls/server.key',
                         '--ssl-certfile', 'tls/server.crt', '--workers', '1', '--timeout-graceful-shutdown', '5']
-        
+
     # Records an experimental milestone with its timestamps,
     # run identity, description, and supporting evidence
     # Inputs:
@@ -197,7 +197,7 @@ class Controller:
     #Observes the recovery
     #Record the experiment completion and leaves the server running
     #Input: self
-    # Output: Return 0 if successful, 2 if the run is aborted. 
+    # Output: Return 0 if successful, 2 if the run is aborted.
     def run(self):
         self.free_port()
         self.out.mkdir(parents=True, exist_ok=False)
@@ -338,7 +338,7 @@ def main():
         if a.server_ip not in local: raise ValueError('Server IP must belong to this machine')
         for file in ('server.py','tls/ca.crt','tls/server.crt','tls/server.key'):
             if not (a.server_dir/file).is_file(): raise FileNotFoundError(a.server_dir/file)
-                
+
         # Convert an ordinary SIGTERM to the same abort/restoration path as Ctrl+C.
         #Inputs: signum - signal number
         # Frame - current execution frame

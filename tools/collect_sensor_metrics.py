@@ -1,4 +1,4 @@
-#This tool is used to collect metrics about the sensors duing testing. 
+#This tool is used to collect metrics about the sensors duing testing.
 
 """Collect sensor metrics continuously across Python agent restarts."""
 import argparse

@@ -84,7 +84,7 @@ class Controller:
             raise RuntimeError(f'Existing agent or uncertain discovery ({status}); stop it manually first')
 
     #Used to get a snapshot of the reader checpoint and persistant queue
-    # Validates the saved checkpoint against the current file size 
+    # Validates the saved checkpoint against the current file size
     #Inputs: self
     #Outputs: Returns a dictionary containing timestamps, alert count
     #    checkpoint offset, validity, and eve file size
@@ -180,7 +180,7 @@ class Controller:
     #8. Launch the replacement agent and verify
     #9. COmplete the observation perios and record the result
     #Input: self
-    #Output Returns 0 if successful or 2 if aborted. 
+    #Output Returns 0 if successful or 2 if aborted.
     #Records in log files
     def run(self):
         self.ensure_absent()

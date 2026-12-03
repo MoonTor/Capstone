@@ -40,7 +40,7 @@ def initialize_database():
 					)
 				)
 			""")
-			
+
 			# Create an index for filtering
 			conn.execute("""
 				CREATE INDEX IF NOT EXISTS idx_alerts_sensor_timestamp
@@ -179,7 +179,7 @@ def get_alert_statistics():
 # Orders alerts by receipt timestamp and converts
 # the selected database records into dictionaries.
 #Inputs: limit - Max number of alert to retrieve. Default 10
-# Output: Returns a list of recent alert dictionaries. 
+# Output: Returns a list of recent alert dictionaries.
 def get_recent_alerts(limit=10):
 	with closing(sqlite3.connect(DB_PATH)) as conn:
 		rows = conn.execute("""

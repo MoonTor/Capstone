@@ -112,7 +112,7 @@ def enqueue_alert_and_checkpoint(alert, source_path, device, inode, offset):
 
 	with closing(sqlite3.connect(DB_PATH, timeout=10)) as conn:
 		with conn:
-		
+
 			#Insert the alert into the local queue
 			cursor = conn.execute("""
 				INSERT OR IGNORE INTO pending_alerts
@@ -140,7 +140,7 @@ def enqueue_alert(alert):
 				(alert_id, payload_json)
 				VALUES (?, ?)
 			""", (alert_id, payload))
-			
+
 			return cursor.rowcount == 1
 
 #Function to query the alerts in the queue
@@ -186,7 +186,7 @@ def remove_alert(alert_id):
 				DELETE FROM pending_alerts
 				WHERE alert_id = ?
 			""", (alert_id,))
-			
+
 			return cursor.rowcount == 1
 
 

@@ -1,4 +1,4 @@
-#This is the main agent logic file. This file handles 
+#This is the main agent logic file. This file handles
 #Alert extraction from the EVE file, forwarding and recovery.
 
 import json	#suricata writes JSON text and pythons json module converts that text into normal python dictionary
@@ -7,7 +7,7 @@ import uuid 	#needed for id's for each alert
 import requests
 import sqlite3
 import threading #Needed for background thread HTTPS sending
-from pathlib import Path 
+from pathlib import Path
 from alert_queue import (
 	initialize_queue,
 	get_reader_state,
@@ -26,7 +26,7 @@ with open(CONFIG_PATH, "r", encoding="utf-8") as config_file:
 
 #Sensor ID and Suricata log file
 SENSOR_ID = config["sensor_id"]
-EVE_FILE = config["eve_file"]	
+EVE_FILE = config["eve_file"]
 
 #Central server endpoints
 SERVER_BASE_URL = config["server_base_url"].rstrip("/")
@@ -93,7 +93,7 @@ retry_event = threading.Event()
 def store_alert_safely(alert_data, file):
 	while True:
 		try:
-			
+
 			info = os.fstat(file.fileno())
 
 
@@ -105,7 +105,7 @@ def store_alert_safely(alert_data, file):
 				file.tell()
 			)
 
-			
+
 			if inserted:
 				print(f"Alert queued: {alert_data['alert_id']}")
 			else:
@@ -125,9 +125,9 @@ def store_alert_safely(alert_data, file):
 
 # Runs in the background to forward pending alerts
 #from then local queue to the server
-# Failed transmissions remain queued. 
+# Failed transmissions remain queued.
 #Inputs: none
-#Outputs: None, just continually forwards alerts and updates the queue 
+#Outputs: None, just continually forwards alerts and updates the queue
 def retry_pending_alerts():
 	while True:
 		retry_event.clear()
@@ -138,14 +138,14 @@ def retry_pending_alerts():
 			if not pending:
 				retry_event.wait(RETRY_INTERVAL)
 				continue
-		
+
 			failed = False
 
 			for alert in pending:
 				try:
 
 					response = requests.post(
-						SERVER_URL, 
+						SERVER_URL,
 						json=alert,
 						headers={
 							"Authorization": f"Bearer {SENSOR_TOKEN}"
@@ -263,7 +263,7 @@ with open(EVE_FILE, "rb") as file:
 	state = get_reader_state(EVE_FILE)
 
 	if state is None:
-	
+
 		#First startup begin at end of file
 		file.seek(0, os.SEEK_END)
 		save_position_safely(file)
@@ -286,7 +286,7 @@ with open(EVE_FILE, "rb") as file:
 
 
 	print("Watching for new Suricata events...")
-	
+
 	last_checkpoint = time.monotonic()
 
 
@@ -299,9 +299,9 @@ with open(EVE_FILE, "rb") as file:
 		#Read the next line
 		line = file.readline()
 
-		
+
 		if not line:
-			
+
 			#Get current size of open EVE file
 			current_size = os.fstat(file.fileno()).st_size
 
@@ -338,11 +338,11 @@ with open(EVE_FILE, "rb") as file:
 			continue
 
 		event_type = event.get("event_type", "unkown") #prevent crash if unkown event exists
-		
+
 		#Print only alerts and relevant information
 		if event_type == "alert":
 			alert_info = event.get("alert")
-			
+
 			#Safety check to prevent crashing on a malformed event
 			if not isinstance(alert_info, dict):
 				print("Warning: Invalid event object skipped")
@@ -359,7 +359,7 @@ with open(EVE_FILE, "rb") as file:
 			signature = alert_info.get("signature", "unkown")
 			category = alert_info.get("category")
 			severity = alert_info.get("severity")
-			
+
 			alert_id = str(uuid.uuid4())	#Assign uuid
 
 			#Package the alert as a python dictionary
@@ -383,7 +383,7 @@ with open(EVE_FILE, "rb") as file:
 			#Store alert in the queue
 			store_alert_safely(alert_data, file)
 			last_checkpoint = time.monotonic()
-		
-		else: 
+
+		else:
 			#Periodically save progress for non-alert events
 			last_checkpoint = checkpoint_if_due(file, last_checkpoint)
