@@ -1,3 +1,5 @@
+#This tool is used to collect metrics about the sensors duing testing. 
+
 """Collect sensor metrics continuously across Python agent restarts."""
 import argparse
 import csv
@@ -11,13 +13,28 @@ from pathlib import Path
 import psutil
 from process_monitor import ProcessMonitor, FixedProcessMonitor
 
-
+#Queries the current queue depth of the sensor
+#Inputs: db_path - Path to the local sqlite database
+#Outputs: Returns the number of alerts queued
 def get_queue_depth(db_path):
     uri = db_path.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as conn:
         return conn.execute("SELECT COUNT(*) FROM pending_alerts").fetchone()[0]
 
-
+#Continuously collects sensor resource utilization, process status, and queue measurements
+#Automatically discovers replacement processes now thanks to the process monitor tool
+#Inputs:
+#   sensor_id - Identifier of the monitored sensor.
+#   agent_pid - Optional initial agent PID validation.
+#   suricata_pid - Optional fixed Suricata process ID.
+#   db_path - Path to the persistent queue database.
+#   output_path - Destination CSV file.
+#   interval - Requested sampling interval in seconds.
+#   agent_dir - Expected agent working directory.
+# Outputs: None. Creates a CSV containing timestamped
+# sensor metrics until interrupted by the user.
+# Unavailable queue measurements are recorded without
+# terminating metric collection.
 def collect_metrics(sensor_id, agent_pid, suricata_pid, db_path,
                     output_path, interval, agent_dir):
     agent = ProcessMonitor("agent", agent_dir, agent_pid)
@@ -71,7 +88,14 @@ def collect_metrics(sensor_id, agent_pid, suricata_pid, db_path,
         except KeyboardInterrupt:
             print("\nMetrics collection stopped.")
 
-
+# Provides the command-line interface for sensor
+# metrics collection and validates its configuration.
+# Inputs: None as function parameters. Accepts the
+# sensor ID, optional process IDs, agent directory,
+# database path, output path, and sampling interval
+# through command-line arguments.
+# Outputs: None. Starts collect_metrics() using the
+# validated configuration.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sensor-id", required=True)
